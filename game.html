@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ClassArcade - Juego RFID</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @keyframes spawn { 
+            0% { transform: scale(0); }
+            100% { transform: scale(1); }
+        }
+        .target { animation: spawn 0.3s ease-out; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        .pulse { animation: pulse 1s infinite; }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-purple-600 via-pink-500 to-red-500 min-h-screen">
+    <div class="max-w-7xl mx-auto p-4">
+        <h1 class="text-4xl font-bold text-white text-center mb-6 drop-shadow-lg">
+            🎮 ClassArcade - Atrapa los Objetivos
+        </h1>
+
+        <div id="message" class="hidden mb-4 p-4 rounded-lg text-center text-white font-bold"></div>
+
+        <!-- Panel de Estadísticas -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+            <div class="bg-white/95 rounded-lg p-6 text-center">
+                <p class="text-sm text-gray-600">Usuario Actual</p>
+                <p id="currentUser" class="text-2xl font-bold text-blue-600">-</p>
+            </div>
+            <div class="bg-white/95 rounded-lg p-6 text-center">
+                <p class="text-sm text-gray-600">Créditos</p>
+                <p id="currentCredits" class="text-3xl font-bold text-green-600">0</p>
+            </div>
+            <div class="bg-white/95 rounded-lg p-6 text-center">
+                <p class="text-sm text-gray-600">Puntaje</p>
+                <p id="currentScore" class="text-3xl font-bold text-purple-600">0</p>
+            </div>
+            <div class="bg-white/95 rounded-lg p-6 text-center">
+                <p class="text-sm text-gray-600">Tiempo</p>
+                <p id="gameTime" class="text-3xl font-bold text-red-600">30</p>
+            </div>
+        </div>
+
+        <!-- Área de Juego -->
+        <div class="bg-white/95 rounded-lg p-6 mb-6">
+            <div id="waitingScreen" class="text-center py-32">
+                <div class="text-6xl mb-4">💳</div>
+                <p class="text-3xl font-bold text-gray-700 mb-2 pulse">Esperando tarjeta RFID...</p>
+                <p class="text-gray-500">Acerca tu tarjeta al lector</p>
+            </div>
+
+            <div id="readyScreen" class="hidden text-center py-32">
+                <p class="text-2xl font-bold text-green-600 mb-4">✅ Tarjeta detectada</p>
+                <p class="text-xl text-gray-700">Iniciando juego...</p>
+            </div>
+
+            <div id="gameScreen" class="hidden">
+                <div id="gameArea" class="relative h-96 bg-gradient-to-br from-blue-400 to-purple-500 rounded-lg overflow-hidden">
+                    <!-- Los objetivos aparecerán aquí -->
+                </div>
+                <div class="mt-4 text-center">
+                    <p class="text-lg text-gray-700">
+                        <span id="scoreDisplay" class="text-3xl font-bold text-purple-600">0</span> puntos |
+                        <span id="targetsHit" class="text-xl font-bold text-green-600">0</span> objetivos |
+                        <span id="combo" class="text-xl font-bold text-orange-600">x1</span> combo
+                    </p>
+                </div>
+            </div>
+
+            <div id="endScreen" class="hidden text-center py-16">
+                <div class="text-6xl mb-4">🎉</div>
+                <p class="text-3xl font-bold text-gray-700 mb-4">¡Juego Terminado!</p>
+                <p class="text-5xl font-bold text-purple-600 mb-2" id="finalScore">0</p>
+                <p class="text-xl text-gray-600 mb-4">puntos totales</p>
+                <p class="text-2xl font-bold text-yellow-600" id="ticketsEarned">0 🎟️ tickets ganados</p>
+                <p class="text-gray-500 mt-6">Esperando nueva tarjeta...</p>
+            </div>
+        </div>
+
+        <!-- Registro de tarjetas -->
+        <div class="bg-white/95 rounded-lg p-6">
+            <h2 class="text-xl font-bold mb-4">📋 Registrar Nueva Tarjeta</h2>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <input id="newRfid" type="text" placeholder="RFID" class="p-2 border rounded">
+                <input id="newUser" type="text" placeholder="Usuario" class="p-2 border rounded">
+                <input id="newScore" type="number" value="100" placeholder="Créditos" class="p-2 border rounded">
+                <button onclick="registerNewCard()" class="px-4 py-2 bg-green-500 text-white rounded hover:bg-green-600">
+                    Registrar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost/arcade';
+        const GAME_COST = 5;
+        const GAME_DURATION = 30;
+        const TICKET_RATE = 10;
+
+        let currentCard = null;
+        let gameActive = false;
+        let score = 0;
+        let gameTime = GAME_DURATION;
+        let timer = null;
+        let lastCardTime = 0;
+        let targetsHit = 0;
+        let combo = 1;
+        let comboTimer = null;
+        let spawnInterval = null;
+
+        const targetEmojis = ['🎯', '⭐', '💎', '🏆', '🎁', '🌟', '💰', '👑'];
+
+        function showMessage(msg, type = 'info') {
+            const el = document.getElementById('message');
+            el.className = `mb-4 p-4 rounded-lg text-center font-bold ${
+                type === 'error' ? 'bg-red-500 text-white' :
+                type === 'success' ? 'bg-green-500 text-white' :
+                'bg-blue-500 text-white'
+            }`;
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            setTimeout(() => el.classList.add('hidden'), 3000);
+        }
+
+        async function checkForCardScan() {
+            try {
+                const res = await fetch(`${API_BASE}/get_last_card.php?t=${Date.now()}`);
+                const data = await res.json();
+                
+                if (data.time && (Date.now() / 1000) - data.time < 3) {
+                    if (data.time !== lastCardTime && !gameActive) {
+                        lastCardTime = data.time;
+                        await handleCardDetected(data);
+                    }
+                }
+            } catch (e) {}
+        }
+
+        async function handleCardDetected(data) {
+            currentCard = data;
+            
+            document.getElementById('currentUser').textContent = data.user;
+            document.getElementById('currentCredits').textContent = data.score;
+            
+            document.getElementById('waitingScreen').classList.add('hidden');
+            document.getElementById('readyScreen').classList.remove('hidden');
+            
+            showMessage(`¡Bienvenido ${data.user}! Iniciando juego...`, 'success');
+            
+            setTimeout(() => {
+                if (data.score >= GAME_COST) {
+                    startGame();
+                } else {
+                    showMessage('Créditos insuficientes', 'error');
+                    resetToWaiting();
+                }
+            }, 2000);
+        }
+
+        async function startGame() {
+            try {
+                const res = await fetch(`${API_BASE}/update_score.php?rfid=${currentCard.rfid}&score=-${GAME_COST}&action=game_start`);
+                const data = await res.json();
+
+                if (data.success) {
+                    currentCard.score = data.new_score;
+                    document.getElementById('currentCredits').textContent = data.new_score;
+                    
+                    gameActive = true;
+                    score = 0;
+                    targetsHit = 0;
+                    combo = 1;
+                    gameTime = GAME_DURATION;
+                    
+                    document.getElementById('readyScreen').classList.add('hidden');
+                    document.getElementById('gameScreen').classList.remove('hidden');
+                    
+                    updateGameDisplay();
+                    
+                    // Timer
+                    timer = setInterval(() => {
+                        gameTime--;
+                        document.getElementById('gameTime').textContent = gameTime;
+                        
+                        if (gameTime <= 0) {
+                            endGame();
+                        }
+                    }, 1000);
+                    
+                    // Spawn targets
+                    spawnInterval = setInterval(spawnTarget, 800);
+                }
+            } catch (e) {
+                showMessage('Error al iniciar juego', 'error');
+            }
+        }
+
+        function spawnTarget() {
+            if (!gameActive) return;
+            
+            const gameArea = document.getElementById('gameArea');
+            const target = document.createElement('div');
+            
+            const emoji = targetEmojis[Math.floor(Math.random() * targetEmojis.length)];
+            const size = 60 + Math.random() * 40;
+            const x = Math.random() * (gameArea.clientWidth - size);
+            const y = Math.random() * (gameArea.clientHeight - size);
+            const points = Math.floor(size / 10) * 5;
+            
+            target.className = 'target absolute cursor-pointer hover:scale-110 transition-transform';
+            target.style.left = x + 'px';
+            target.style.top = y + 'px';
+            target.style.fontSize = size + 'px';
+            target.textContent = emoji;
+            target.dataset.points = points;
+            
+            target.onclick = () => hitTarget(target);
+            
+            gameArea.appendChild(target);
+            
+            setTimeout(() => {
+                if (target.parentElement) {
+                    target.remove();
+                    resetCombo();
+                }
+            }, 1500);
+        }
+
+        function hitTarget(target) {
+            const points = parseInt(target.dataset.points) * combo;
+            score += points;
+            targetsHit++;
+            combo = Math.min(combo + 0.5, 5);
+            
+            clearTimeout(comboTimer);
+            comboTimer = setTimeout(resetCombo, 2000);
+            
+            target.style.transform = 'scale(0)';
+            target.style.transition = 'transform 0.2s';
+            setTimeout(() => target.remove(), 200);
+            
+            updateGameDisplay();
+            
+            showFloatingScore(points, target.style.left, target.style.top);
+        }
+
+        function resetCombo() {
+            combo = 1;
+            document.getElementById('combo').textContent = 'x1';
+        }
+
+        function showFloatingScore(points, x, y) {
+            const gameArea = document.getElementById('gameArea');
+            const floating = document.createElement('div');
+            floating.className = 'absolute text-3xl font-bold text-white pointer-events-none';
+            floating.style.left = x;
+            floating.style.top = y;
+            floating.textContent = '+' + points;
+            gameArea.appendChild(floating);
+            
+            setTimeout(() => floating.remove(), 1000);
+        }
+
+        function updateGameDisplay() {
+            document.getElementById('scoreDisplay').textContent = score;
+            document.getElementById('currentScore').textContent = score;
+            document.getElementById('targetsHit').textContent = targetsHit;
+            document.getElementById('combo').textContent = 'x' + combo.toFixed(1);
+        }
+
+        async function endGame() {
+            gameActive = false;
+            clearInterval(timer);
+            clearInterval(spawnInterval);
+            
+            const tickets = Math.floor(score / TICKET_RATE);
+
+            try {
+                const res = await fetch(`${API_BASE}/update_score.php?rfid=${currentCard.rfid}&score=${tickets}&action=game_end`);
+                const data = await res.json();
+
+                if (data.success) {
+                    currentCard.score = data.new_score;
+                    document.getElementById('currentCredits').textContent = data.new_score;
+                }
+            } catch (e) {}
+
+            document.getElementById('gameScreen').classList.add('hidden');
+            document.getElementById('endScreen').classList.remove('hidden');
+            document.getElementById('finalScore').textContent = score;
+            document.getElementById('ticketsEarned').textContent = tickets + ' 🎟️ tickets ganados';
+            
+            document.getElementById('gameArea').innerHTML = '';
+            
+            setTimeout(resetToWaiting, 5000);
+        }
+
+        function resetToWaiting() {
+            document.getElementById('endScreen').classList.add('hidden');
+            document.getElementById('readyScreen').classList.add('hidden');
+            document.getElementById('waitingScreen').classList.remove('hidden');
+            
+            currentCard = null;
+            document.getElementById('currentUser').textContent = '-';
+            document.getElementById('currentCredits').textContent = '0';
+            document.getElementById('currentScore').textContent = '0';
+            document.getElementById('gameTime').textContent = '30';
+        }
+
+        async function registerNewCard() {
+            const rfid = document.getElementById('newRfid').value.toUpperCase().trim();
+            const user = document.getElementById('newUser').value.trim();
+            const initialScore = parseInt(document.getElementById('newScore').value) || 0;
+
+            if (!rfid || !user) {
+                showMessage('Completa todos los campos', 'error');
+                return;
+            }
+
+            try {
+                const res = await fetch(`${API_BASE}/register_card.php`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ rfid, user, score: initialScore })
+                });
+                const data = await res.json();
+
+                if (data.success) {
+                    showMessage('Tarjeta registrada exitosamente', 'success');
+                    document.getElementById('newRfid').value = '';
+                    document.getElementById('newUser').value = '';
+                    document.getElementById('newScore').value = '100';
+                } else {
+                    showMessage(data.error || 'Error al registrar', 'error');
+                }
+            } catch (e) {
+                showMessage('Error de conexión', 'error');
+            }
+        }
+
+        // Polling
+        setInterval(checkForCardScan, 500);
+    </script>
+</body>
+</html>

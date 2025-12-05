@@ -1,0 +1,1 @@
+{"rfid":"53F91F35","user":"Choche","score":280,"time":1764864329}

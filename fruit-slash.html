@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🍉 Fruit Slash - ClassArcade</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { overflow: hidden; cursor: none; }
+        @keyframes spawn { 0% { transform: translateY(600px); } }
+        .fruit { 
+            position: absolute;
+            font-size: 60px;
+            cursor: pointer;
+            user-select: none;
+            transition: transform 0.1s;
+        }
+        .slash-trail {
+            position: absolute;
+            width: 3px;
+            height: 30px;
+            background: linear-gradient(to bottom, #ff0, transparent);
+            pointer-events: none;
+            animation: fadeOut 0.3s;
+        }
+        @keyframes fadeOut { to { opacity: 0; } }
+        .sword-cursor {
+            position: fixed;
+            width: 40px;
+            height: 40px;
+            pointer-events: none;
+            z-index: 9999;
+            transform: translate(-50%, -50%) rotate(45deg);
+            font-size: 40px;
+        }
+        .particle {
+            position: absolute;
+            font-size: 30px;
+            pointer-events: none;
+            animation: explode 0.6s ease-out forwards;
+        }
+        @keyframes explode {
+            0% { transform: scale(1); opacity: 1; }
+            100% { transform: scale(0) translateY(-100px); opacity: 0; }
+        }
+        .combo-text {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 80px;
+            font-weight: bold;
+            color: #FFD700;
+            text-shadow: 3px 3px 6px rgba(0,0,0,0.5);
+            pointer-events: none;
+            animation: comboAnim 0.5s;
+        }
+        @keyframes comboAnim {
+            0% { transform: translate(-50%, -50%) scale(0); }
+            50% { transform: translate(-50%, -50%) scale(1.2); }
+            100% { transform: translate(-50%, -50%) scale(1); }
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-orange-400 via-red-400 to-pink-500">
+    
+    <!-- Cursor Espada -->
+    <div id="cursor" class="sword-cursor">🗡️</div>
+    
+    <!-- HUD -->
+    <div class="fixed top-4 left-4 right-4 z-50 flex justify-between items-start">
+        <div class="bg-black/70 text-white rounded-lg p-4 backdrop-blur">
+            <div class="text-sm opacity-80">Usuario</div>
+            <div id="currentUser" class="text-2xl font-bold">Esperando...</div>
+        </div>
+        
+        <div class="text-center bg-black/70 text-white rounded-lg p-4 backdrop-blur">
+            <div class="text-6xl font-bold" id="score">0</div>
+            <div class="text-sm opacity-80">PUNTOS</div>
+        </div>
+        
+        <div class="bg-black/70 text-white rounded-lg p-4 backdrop-blur text-right">
+            <div class="text-sm opacity-80">Combo</div>
+            <div id="combo" class="text-3xl font-bold text-yellow-400">x1</div>
+            <div id="timer" class="text-2xl font-bold text-red-400 mt-2">30</div>
+        </div>
+    </div>
+    
+    <!-- Área de Juego -->
+    <div id="gameArea" class="w-full h-screen relative">
+        <div id="waitingScreen" class="absolute inset-0 flex items-center justify-center">
+            <div class="text-center">
+                <div class="text-9xl mb-6 animate-bounce">💳</div>
+                <div class="text-5xl font-bold text-white mb-4 drop-shadow-lg">
+                    ¡Acerca tu tarjeta RFID!
+                </div>
+                <div class="text-2xl text-white/80">Preparando la espada...</div>
+            </div>
+        </div>
+        
+        <div id="readyScreen" class="hidden absolute inset-0 flex items-center justify-center bg-black/50">
+            <div class="text-center">
+                <div class="text-8xl mb-6">🗡️</div>
+                <div class="text-5xl font-bold text-white mb-4">¡Listo!</div>
+                <div class="text-3xl text-yellow-400">Iniciando en...</div>
+                <div class="text-9xl font-bold text-white" id="countdown">3</div>
+            </div>
+        </div>
+        
+        <div id="endScreen" class="hidden absolute inset-0 flex items-center justify-center bg-black/80">
+            <div class="text-center">
+                <div class="text-8xl mb-6">🏆</div>
+                <div class="text-5xl font-bold text-white mb-4">¡Juego Terminado!</div>
+                <div class="text-9xl font-bold text-yellow-400 mb-4" id="finalScore">0</div>
+                <div class="text-3xl text-white mb-6">puntos totales</div>
+                <div class="text-4xl font-bold text-green-400" id="ticketsEarned">0 🎟️ Tickets</div>
+                <div class="text-xl text-white/60 mt-8">Esperando nueva tarjeta...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost/arcade';
+        const GAME_COST = 5;
+        const GAME_DURATION = 30;
+        const TICKET_RATE = 10;
+        
+        const fruits = ['🍎', '🍊', '🍋', '🍌', '🍉', '🍇', '🍓', '🍑', '🥝', '🍍'];
+        const bombs = ['💣'];
+        
+        let currentCard = null;
+        let gameActive = false;
+        let score = 0;
+        let gameTime = GAME_DURATION;
+        let combo = 1;
+        let comboTimer = null;
+        let spawnInterval = null;
+        let timerInterval = null;
+        let lastCardTime = 0;
+        let fruitsSlashed = 0;
+        
+        // Cursor personalizado
+        document.addEventListener('mousemove', (e) => {
+            const cursor = document.getElementById('cursor');
+            cursor.style.left = e.clientX + 'px';
+            cursor.style.top = e.clientY + 'px';
+            
+            // Trail efecto
+            if (gameActive && Math.random() > 0.7) {
+                createTrail(e.clientX, e.clientY);
+            }
+        });
+        
+        function createTrail(x, y) {
+            const trail = document.createElement('div');
+            trail.className = 'slash-trail';
+            trail.style.left = x + 'px';
+            trail.style.top = y + 'px';
+            trail.style.transform = `rotate(${Math.random() * 360}deg)`;
+            document.body.appendChild(trail);
+            setTimeout(() => trail.remove(), 300);
+        }
+        
+        async function checkForCardScan() {
+            try {
+                const res = await fetch(`${API_BASE}/get_last_card.php?t=${Date.now()}`);
+                const data = await res.json();
+                
+                if (data.time && (Date.now() / 1000) - data.time < 3) {
+                    if (data.time !== lastCardTime && !gameActive) {
+                        lastCardTime = data.time;
+                        await handleCardDetected(data);
+                    }
+                }
+            } catch (e) {}
+        }
+        
+        async function handleCardDetected(data) {
+            currentCard = data;
+            document.getElementById('currentUser').textContent = data.user;
+            
+            if (data.score < GAME_COST) {
+                alert('Créditos insuficientes');
+                return;
+            }
+            
+            document.getElementById('waitingScreen').classList.add('hidden');
+            document.getElementById('readyScreen').classList.remove('hidden');
+            
+            let count = 3;
+            document.getElementById('countdown').textContent = count;
+            
+            const countInterval = setInterval(() => {
+                count--;
+                if (count > 0) {
+                    document.getElementById('countdown').textContent = count;
+                } else {
+                    clearInterval(countInterval);
+                    document.getElementById('readyScreen').classList.add('hidden');
+                    startGame();
+                }
+            }, 1000);
+        }
+        
+        async function startGame() {
+            try {
+                const res = await fetch(`${API_BASE}/update_score.php?rfid=${currentCard.rfid}&score=-${GAME_COST}&action=game_start`);
+                const data = await res.json();
+                
+                if (!data.success) {
+                    alert('Error al iniciar');
+                    return;
+                }
+                
+                gameActive = true;
+                score = 0;
+                fruitsSlashed = 0;
+                combo = 1;
+                gameTime = GAME_DURATION;
+                
+                updateDisplay();
+                
+                // Timer
+                timerInterval = setInterval(() => {
+                    gameTime--;
+                    document.getElementById('timer').textContent = gameTime;
+                    if (gameTime <= 0) endGame();
+                }, 1000);
+                
+                // Spawn frutas
+                spawnInterval = setInterval(spawnFruit, 600);
+            } catch (e) {
+                alert('Error de conexión');
+            }
+        }
+        
+        function spawnFruit() {
+            if (!gameActive) return;
+            
+            const isBomb = Math.random() < 0.15; // 15% bombas
+            const item = document.createElement('div');
+            item.className = 'fruit';
+            
+            if (isBomb) {
+                item.textContent = bombs[0];
+                item.dataset.type = 'bomb';
+            } else {
+                item.textContent = fruits[Math.floor(Math.random() * fruits.length)];
+                item.dataset.type = 'fruit';
+            }
+            
+            const startX = Math.random() * (window.innerWidth - 100);
+            item.style.left = startX + 'px';
+            item.style.bottom = '-100px';
+            
+            document.getElementById('gameArea').appendChild(item);
+            
+            // Física de lanzamiento
+            const velocity = 15 + Math.random() * 10;
+            const angle = -60 - Math.random() * 60;
+            const gravity = 0.5;
+            
+            let vx = Math.cos(angle * Math.PI / 180) * velocity;
+            let vy = Math.sin(angle * Math.PI / 180) * velocity;
+            let x = startX;
+            let y = window.innerHeight + 100;
+            
+            let rotation = 0;
+            
+            const physics = setInterval(() => {
+                if (!gameActive) {
+                    clearInterval(physics);
+                    item.remove();
+                    return;
+                }
+                
+                vy += gravity;
+                x += vx;
+                y -= vy;
+                rotation += 5;
+                
+                item.style.left = x + 'px';
+                item.style.bottom = (window.innerHeight - y) + 'px';
+                item.style.transform = `rotate(${rotation}deg)`;
+                
+                if (y > window.innerHeight + 200) {
+                    clearInterval(physics);
+                    item.remove();
+                }
+            }, 16);
+            
+            item.onclick = (e) => slashItem(item, physics, e);
+        }
+        
+        function slashItem(item, physics, e) {
+            clearInterval(physics);
+            
+            const type = item.dataset.type;
+            const rect = item.getBoundingClientRect();
+            
+            if (type === 'bomb') {
+                // ¡EXPLOSIÓN! Pierdes puntos
+                score = Math.max(0, score - 50);
+                combo = 1;
+                createExplosion(rect.left + 30, rect.top + 30, '💥');
+                playSound('explosion');
+            } else {
+                // ¡Fruta cortada!
+                const points = Math.floor(20 * combo);
+                score += points;
+                fruitsSlashed++;
+                combo = Math.min(combo + 0.2, 5);
+                
+                createParticles(rect.left + 30, rect.top + 30, item.textContent);
+                createFloatingText(rect.left + 30, rect.top + 30, '+' + points);
+                
+                if (combo > 2) {
+                    showCombo();
+                }
+                
+                clearTimeout(comboTimer);
+                comboTimer = setTimeout(() => { combo = 1; updateDisplay(); }, 1500);
+            }
+            
+            item.remove();
+            updateDisplay();
+        }
+        
+        function createParticles(x, y, emoji) {
+            for (let i = 0; i < 6; i++) {
+                const particle = document.createElement('div');
+                particle.className = 'particle';
+                particle.textContent = emoji;
+                particle.style.left = x + 'px';
+                particle.style.top = y + 'px';
+                particle.style.transform = `translate(${(Math.random() - 0.5) * 200}px, ${(Math.random() - 0.5) * 200}px)`;
+                document.getElementById('gameArea').appendChild(particle);
+                setTimeout(() => particle.remove(), 600);
+            }
+        }
+        
+        function createExplosion(x, y, emoji) {
+            const explosion = document.createElement('div');
+            explosion.style.position = 'absolute';
+            explosion.style.left = x + 'px';
+            explosion.style.top = y + 'px';
+            explosion.style.fontSize = '100px';
+            explosion.textContent = emoji;
+            document.getElementById('gameArea').appendChild(explosion);
+            setTimeout(() => explosion.remove(), 500);
+        }
+        
+        function createFloatingText(x, y, text) {
+            const floating = document.createElement('div');
+            floating.className = 'particle';
+            floating.textContent = text;
+            floating.style.left = x + 'px';
+            floating.style.top = y + 'px';
+            floating.style.fontSize = '40px';
+            floating.style.color = '#FFD700';
+            floating.style.fontWeight = 'bold';
+            document.getElementById('gameArea').appendChild(floating);
+            setTimeout(() => floating.remove(), 600);
+        }
+        
+        function showCombo() {
+            const comboText = document.createElement('div');
+            comboText.className = 'combo-text';
+            comboText.textContent = `${Math.floor(combo)}x COMBO!`;
+            document.getElementById('gameArea').appendChild(comboText);
+            setTimeout(() => comboText.remove(), 500);
+        }
+        
+        function updateDisplay() {
+            document.getElementById('score').textContent = score;
+            document.getElementById('combo').textContent = 'x' + combo.toFixed(1);
+        }
+        
+        function playSound(type) {
+            // Podrías agregar sonidos aquí
+        }
+        
+        async function endGame() {
+            gameActive = false;
+            clearInterval(timerInterval);
+            clearInterval(spawnInterval);
+            
+            const tickets = Math.floor(score / TICKET_RATE);
+            
+            try {
+                const res = await fetch(`${API_BASE}/update_score.php?rfid=${currentCard.rfid}&score=${tickets}&action=game_end`);
+                await res.json();
+            } catch (e) {}
+            
+            document.getElementById('endScreen').classList.remove('hidden');
+            document.getElementById('finalScore').textContent = score;
+            document.getElementById('ticketsEarned').textContent = tickets + ' 🎟️ Tickets';
+            
+            // Limpiar frutas
+            document.querySelectorAll('.fruit').forEach(f => f.remove());
+            
+            setTimeout(() => {
+                document.getElementById('endScreen').classList.add('hidden');
+                document.getElementById('waitingScreen').classList.remove('hidden');
+                document.getElementById('currentUser').textContent = 'Esperando...';
+                currentCard = null;
+            }, 5000);
+        }
+        
+        setInterval(checkForCardScan, 500);
+    </script>
+</body>
+</html>

@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>📦 Stacker - ClassArcade</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { overflow: hidden; }
+        .block {
+            position: absolute;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border: 3px solid white;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+            transition: all 0.2s;
+        }
+        .block.placed { 
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            animation: pulse 0.3s;
+        }
+        .block.falling {
+            animation: fall 0.5s ease-in;
+        }
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+        @keyframes fall {
+            to { transform: translateY(1000px); opacity: 0; }
+        }
+        .grid-line {
+            position: absolute;
+            width: 100%;
+            height: 2px;
+            background: rgba(255,255,255,0.1);
+        }
+        .winning-animation {
+            animation: rainbow 2s infinite;
+        }
+        @keyframes rainbow {
+            0% { filter: hue-rotate(0deg); }
+            100% { filter: hue-rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-indigo-900 via-purple-900 to-pink-900">
+    
+    <!-- HUD -->
+    <div class="fixed top-4 left-4 right-4 z-50 flex justify-between items-start">
+        <div class="bg-black/70 text-white rounded-lg p-4 backdrop-blur">
+            <div class="text-sm opacity-80">Usuario</div>
+            <div id="currentUser" class="text-2xl font-bold">Esperando...</div>
+            <div id="currentCredits" class="text-lg text-green-400">0 créditos</div>
+        </div>
+        
+        <div class="text-center bg-black/70 text-white rounded-lg p-6 backdrop-blur">
+            <div class="text-sm opacity-80 mb-2">NIVEL</div>
+            <div id="level" class="text-7xl font-bold text-yellow-400">1</div>
+            <div id="maxLevel" class="text-sm mt-2 opacity-60">Máximo: 13</div>
+        </div>
+        
+        <div class="bg-black/70 text-white rounded-lg p-4 backdrop-blur text-right">
+            <div class="text-sm opacity-80">Puntaje</div>
+            <div id="score" class="text-3xl font-bold text-purple-400">0</div>
+            <div id="tickets" class="text-lg text-yellow-400 mt-2">0 🎟️</div>
+        </div>
+    </div>
+
+    <!-- Instrucciones -->
+    <div id="instructions" class="fixed bottom-8 left-1/2 transform -translate-x-1/2 bg-black/80 text-white px-8 py-4 rounded-lg text-center backdrop-blur z-40">
+        <div class="text-2xl font-bold mb-2">Presiona ESPACIO para apilar</div>
+        <div class="text-sm opacity-80">¡Apila los bloques perfectamente hasta el nivel 13!</div>
+    </div>
+    
+    <!-- Área de Juego -->
+    <div id="gameArea" class="w-full h-screen relative flex items-center justify-center">
+        
+        <!-- Pantalla de espera -->
+        <div id="waitingScreen" class="absolute inset-0 flex items-center justify-center">
+            <div class="text-center">
+                <div class="text-9xl mb-6 animate-bounce">💳</div>
+                <div class="text-5xl font-bold text-white mb-4 drop-shadow-lg">
+                    Acerca tu tarjeta RFID
+                </div>
+                <div class="text-2xl text-white/80">Preparando el juego...</div>
+            </div>
+        </div>
+        
+        <!-- Pantalla lista -->
+        <div id="readyScreen" class="hidden absolute inset-0 flex items-center justify-center bg-black/50">
+            <div class="text-center">
+                <div class="text-8xl mb-6">📦</div>
+                <div class="text-5xl font-bold text-white mb-4">¡Listo para apilar!</div>
+                <div class="text-3xl text-yellow-400">Iniciando en...</div>
+                <div class="text-9xl font-bold text-white" id="countdown">3</div>
+            </div>
+        </div>
+        
+        <!-- Área de apilado -->
+        <div id="stackArea" class="hidden relative" style="width: 400px; height: 600px;">
+            <!-- Grid de referencia -->
+            <div id="gridLines"></div>
+            <!-- Los bloques aparecerán aquí -->
+        </div>
+        
+        <!-- Pantalla final -->
+        <div id="endScreen" class="hidden absolute inset-0 flex items-center justify-center bg-black/80">
+            <div class="text-center">
+                <div id="winIcon" class="text-9xl mb-6">🏆</div>
+                <div id="endTitle" class="text-5xl font-bold text-white mb-4">¡Juego Terminado!</div>
+                <div class="text-3xl text-white/80 mb-4">Nivel alcanzado:</div>
+                <div class="text-9xl font-bold text-yellow-400 mb-6" id="finalLevel">0</div>
+                <div class="text-3xl text-white mb-4">Puntaje: <span id="finalScore" class="text-purple-400">0</span></div>
+                <div class="text-4xl font-bold text-green-400" id="ticketsEarned">0 🎟️ Tickets</div>
+                <div class="text-xl text-white/60 mt-8">Esperando nueva tarjeta...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost/arcade';
+        const GAME_COST = 5;
+        const TICKET_RATE = 10;
+        const MAX_LEVEL = 20;
+        const MINOR_PRIZE_LEVEL = 10; // Premio chico
+        const MAJOR_PRIZE_LEVEL = 20; // iPhone 15 Pro Max
+        const BLOCK_HEIGHT = 25;
+        const INITIAL_WIDTH = 200;
+        const PERFECT_TOLERANCE = 6; // Píxeles de tolerancia para "perfecto"
+        
+        let currentCard = null;
+        let gameActive = false;
+        let level = 1;
+        let score = 0;
+        let lastCardTime = 0;
+        
+        let currentBlock = null;
+        let placedBlocks = [];
+        let currentWidth = INITIAL_WIDTH;
+        let moveDirection = 1;
+        let moveSpeed = 2.5;
+        let moveInterval = null;
+        let currentPosition = 0;
+        let minorPrizeWon = false;
+        let majorPrizeWon = false;
+        
+        // Crear grid de referencia
+        function createGrid() {
+            const grid = document.getElementById('gridLines');
+            grid.innerHTML = '';
+            for (let i = 0; i <= MAX_LEVEL; i++) {
+                const line = document.createElement('div');
+                line.className = 'grid-line';
+                line.style.bottom = (i * BLOCK_HEIGHT) + 'px';
+                grid.appendChild(line);
+            }
+        }
+        
+        // Polling de tarjeta
+        async function checkForCardScan() {
+            try {
+                const res = await fetch(`${API_BASE}/get_last_card.php?t=${Date.now()}`);
+                const data = await res.json();
+                
+                if (data.time && (Date.now() / 1000) - data.time < 3) {
+                    if (data.time !== lastCardTime && !gameActive) {
+                        lastCardTime = data.time;
+                        await handleCardDetected(data);
+                    }
+                }
+            } catch (e) {}
+        }
+        
+        async function handleCardDetected(data) {
+            currentCard = data;
+            document.getElementById('currentUser').textContent = data.user;
+            document.getElementById('currentCredits').textContent = data.score + ' créditos';
+            
+            if (data.score < GAME_COST) {
+                alert('❌ Créditos insuficientes. Necesitas ' + GAME_COST + ' créditos.');
+                return;
+            }
+            
+            document.getElementById('waitingScreen').classList.add('hidden');
+            document.getElementById('readyScreen').classList.remove('hidden');
+            
+            let count = 3;
+            document.getElementById('countdown').textContent = count;
+            
+            const countInterval = setInterval(() => {
+                count--;
+                if (count > 0) {
+                    document.getElementById('countdown').textContent = count;
+                } else {
+                    clearInterval(countInterval);
+                    document.getElementById('readyScreen').classList.add('hidden');
+                    startGame();
+                }
+            }, 1000);
+        }
+        
+        async function startGame() {
+            try {
+                const res = await fetch(`${API_BASE}/update_score.php?rfid=${currentCard.rfid}&score=-${GAME_COST}&action=game_start`);
+                const data = await res.json();
+                
+                if (!data.success) {
+                    alert('Error al iniciar');
+                    return;
+                }
+                
+                document.getElementById('currentCredits').textContent = data.new_score + ' créditos';
+                
+                gameActive = true;
+                level = 1;
+                score = 0;
+                placedBlocks = [];
+                currentWidth = INITIAL_WIDTH;
+                moveSpeed = 2.5;
+                minorPrizeWon = false;
+                majorPrizeWon = false;
+                
+                document.getElementById('stackArea').classList.remove('hidden');
+                createGrid();
+                updateDisplay();
+                spawnBlock();
+                
+            } catch (e) {
+                alert('Error de conexión');
+            }
+        }
+        
+        function spawnBlock() {
+            if (!gameActive) return;
+            
+            const stackArea = document.getElementById('stackArea');
+            const block = document.createElement('div');
+            block.className = 'block';
+            block.style.width = currentWidth + 'px';
+            block.style.height = BLOCK_HEIGHT + 'px';
+            block.style.bottom = ((level - 1) * BLOCK_HEIGHT) + 'px';
+            
+            stackArea.appendChild(block);
+            currentBlock = block;
+            currentPosition = 0;
+            moveDirection = Math.random() > 0.5 ? 1 : -1;
+            
+            // Aumentar velocidad gradualmente (más difícil como el Stacker real)
+            if (level <= 3) {
+                moveSpeed = 2.5;
+            } else if (level <= 7) {
+                moveSpeed = 3.5;
+            } else if (level <= 10) {
+                moveSpeed = 4.5;
+            } else if (level <= 15) {
+                moveSpeed = 5.5;
+            } else {
+                moveSpeed = 6.5; // Muy rápido en los últimos niveles
+            }
+            
+            moveInterval = setInterval(() => {
+                currentPosition += moveDirection * moveSpeed;
+                
+                const maxMove = 400 - currentWidth;
+                if (currentPosition <= 0 || currentPosition >= maxMove) {
+                    moveDirection *= -1;
+                    currentPosition = Math.max(0, Math.min(currentPosition, maxMove));
+                }
+                
+                block.style.left = currentPosition + 'px';
+            }, 16);
+        }
+        
+        function placeBlock() {
+            if (!currentBlock || !gameActive) return;
+            
+            clearInterval(moveInterval);
+            
+            const perfectPlacement = checkAlignment();
+            
+            if (perfectPlacement.overlap <= 0) {
+                // ¡Perdiste!
+                currentBlock.classList.add('falling');
+                setTimeout(() => endGame(false), 500);
+                return;
+            }
+            
+            // Calcular nuevo ancho (corte exacto como Stacker real)
+            let newWidth, offset;
+            
+            if (perfectPlacement.perfect) {
+                // PERFECTO: mantener el ancho completo
+                newWidth = currentWidth;
+                offset = 0;
+                showPerfectMessage();
+            } else {
+                // Cortar el exceso
+                newWidth = Math.floor(perfectPlacement.overlap);
+                offset = perfectPlacement.offset;
+            }
+            
+            // Ajustar bloque al área que se superpone
+            currentBlock.style.width = newWidth + 'px';
+            currentBlock.style.left = (currentPosition + offset) + 'px';
+            currentBlock.classList.add('placed');
+            
+            // Puntos por nivel
+            let points = 100;
+            if (perfectPlacement.perfect) {
+                points = 300;
+            }
+            
+            score += points;
+            
+            placedBlocks.push({
+                width: newWidth,
+                position: currentPosition + offset
+            });
+            
+            currentWidth = newWidth;
+            level++;
+            
+            updateDisplay();
+            
+            // Verificar premios
+            if (level > MINOR_PRIZE_LEVEL && !minorPrizeWon) {
+                minorPrizeWon = true;
+                showPrizeMessage('🎁 ¡PREMIO CHICO GANADO!', '#FFD700');
+            }
+            
+            if (level > MAJOR_PRIZE_LEVEL) {
+                // ¡GANASTE EL iPHONE!
+                majorPrizeWon = true;
+                endGame(true, 'major');
+            } else if (currentWidth < 20) {
+                // Muy estrecho, game over
+                endGame(false);
+            } else {
+                setTimeout(() => spawnBlock(), 400);
+            }
+        }
+        
+        function checkAlignment() {
+            if (placedBlocks.length === 0) {
+                // Primer bloque, siempre perfecto
+                return { 
+                    overlap: currentWidth, 
+                    offset: 0,
+                    perfect: true 
+                };
+            }
+            
+            const lastBlock = placedBlocks[placedBlocks.length - 1];
+            const lastLeft = lastBlock.position;
+            const lastRight = lastLeft + lastBlock.width;
+            
+            const currentLeft = currentPosition;
+            const currentRight = currentLeft + currentWidth;
+            
+            const overlapLeft = Math.max(lastLeft, currentLeft);
+            const overlapRight = Math.min(lastRight, currentRight);
+            const overlap = overlapRight - overlapLeft;
+            
+            const offset = overlapLeft - currentLeft;
+            
+            // Más estricto: debe estar casi perfectamente alineado
+            const perfect = Math.abs(lastLeft - currentLeft) <= PERFECT_TOLERANCE && 
+                           Math.abs(lastRight - currentRight) <= PERFECT_TOLERANCE;
+            
+            return { overlap, offset, perfect };
+        }
+        
+        function showPerfectMessage() {
+            const msg = document.createElement('div');
+            msg.className = 'fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-6xl font-bold text-yellow-400 pointer-events-none z-50';
+            msg.style.textShadow = '0 0 20px rgba(255,215,0,0.8)';
+            msg.textContent = '⭐ PERFECTO! ⭐';
+            document.body.appendChild(msg);
+            setTimeout(() => msg.remove(), 800);
+        }
+        
+        function showPrizeMessage(text, color) {
+            const msg = document.createElement('div');
+            msg.className = 'fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-7xl font-bold pointer-events-none z-50';
+            msg.style.color = color;
+            msg.style.textShadow = `0 0 30px ${color}`;
+            msg.style.animation = 'pulse 0.5s ease-in-out 3';
+            msg.textContent = text;
+            document.body.appendChild(msg);
+            setTimeout(() => msg.remove(), 2000);
+        }
+        
+        function updateDisplay() {
+            document.getElementById('level').textContent = level;
+            document.getElementById('score').textContent = score;
+            const tickets = Math.floor(score / TICKET_RATE);
+            document.getElementById('tickets').textContent = tickets + ' 🎟️';
+        }
+        
+        async function endGame(won, prizeType = null) {
+            gameActive = false;
+            clearInterval(moveInterval);
+            
+            const tickets = Math.floor(score / TICKET_RATE);
+            
+            try {
+                const res = await fetch(`${API_BASE}/update_score.php?rfid=${currentCard.rfid}&score=${tickets}&action=game_end`);
+                await res.json();
+            } catch (e) {}
+            
+            document.getElementById('stackArea').classList.add('hidden');
+            document.getElementById('endScreen').classList.remove('hidden');
+            
+            if (prizeType === 'major') {
+                // ¡GANÓ EL iPHONE!
+                document.getElementById('winIcon').textContent = '📱';
+                document.getElementById('endTitle').textContent = '🎉 ¡iPHONE 15 PRO MAX GANADO! 🎉';
+                document.getElementById('endTitle').className = 'text-5xl font-bold text-blue-400 mb-4 winning-animation';
+                document.getElementById('endTitle').style.fontSize = '3.5rem';
+            } else if (minorPrizeWon) {
+                document.getElementById('winIcon').textContent = '🎁';
+                document.getElementById('endTitle').textContent = '¡PREMIO CHICO GANADO!';
+                document.getElementById('endTitle').className = 'text-5xl font-bold text-yellow-400 mb-4 winning-animation';
+            } else if (won) {
+                document.getElementById('winIcon').textContent = '🎉';
+                document.getElementById('endTitle').textContent = '¡GANASTE!';
+                document.getElementById('endTitle').className = 'text-5xl font-bold text-yellow-400 mb-4 winning-animation';
+            } else {
+                document.getElementById('winIcon').textContent = '😢';
+                document.getElementById('endTitle').textContent = '¡Casi lo logras!';
+                document.getElementById('endTitle').className = 'text-5xl font-bold text-white mb-4';
+            }
+            
+            document.getElementById('finalLevel').textContent = level - 1;
+            document.getElementById('finalScore').textContent = score;
+            document.getElementById('ticketsEarned').textContent = tickets + ' 🎟️ Tickets';
+            
+            // Limpiar bloques
+            setTimeout(() => {
+                document.getElementById('stackArea').innerHTML = '<div id="gridLines"></div>';
+            }, 100);
+            
+            setTimeout(() => {
+                document.getElementById('endScreen').classList.add('hidden');
+                document.getElementById('waitingScreen').classList.remove('hidden');
+                document.getElementById('currentUser').textContent = 'Esperando...';
+                document.getElementById('currentCredits').textContent = '0 créditos';
+                currentCard = null;
+            }, 6000);
+        }
+        
+        // Control con ESPACIO
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' && gameActive && currentBlock) {
+                e.preventDefault();
+                placeBlock();
+            }
+        });
+        
+        // Polling
+        setInterval(checkForCardScan, 500);
+    </script>
+</body>
+</html>

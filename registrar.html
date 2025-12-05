@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Registrar Tarjeta RFID</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            max-width: 500px;
+            width: 100%;
+            padding: 40px;
+        }
+        h1 {
+            color: #667eea;
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 28px;
+        }
+        .form-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            color: #333;
+            font-weight: 600;
+            margin-bottom: 8px;
+            font-size: 14px;
+        }
+        input {
+            width: 100%;
+            padding: 12px 16px;
+            border: 2px solid #e1e8ed;
+            border-radius: 10px;
+            font-size: 16px;
+            transition: all 0.3s;
+        }
+        input:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+        button {
+            width: 100%;
+            padding: 14px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 18px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3);
+        }
+        .message {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 10px;
+            text-align: center;
+            font-weight: 500;
+        }
+        .success { background: #d4edda; color: #155724; }
+        .error { background: #f8d7da; color: #721c24; }
+        .info {
+            background: #d1ecf1;
+            color: #0c5460;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-size: 14px;
+            border-left: 4px solid #17a2b8;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎴 Registrar Tarjeta RFID</h1>
+        
+        <div class="info">
+            <strong>📋 Instrucciones:</strong><br>
+            1. Sube <code>leer_rfid.ino</code> al Arduino<br>
+            2. Abre Serial Monitor y acerca tu tarjeta<br>
+            3. Copia el UID y pégalo aquí
+        </div>
+
+        <form id="registerForm">
+            <div class="form-group">
+                <label>🏷️ UID de la Tarjeta (RFID)</label>
+                <input type="text" id="rfid" placeholder="Ejemplo: A1B2C3D4" required>
+            </div>
+
+            <div class="form-group">
+                <label>👤 Nombre del Jugador</label>
+                <input type="text" id="user" placeholder="Ejemplo: Jugador4" required>
+            </div>
+
+            <div class="form-group">
+                <label>💰 Créditos Iniciales</label>
+                <input type="number" id="score" value="100" min="0" max="10000" required>
+            </div>
+
+            <button type="submit">✅ Registrar Tarjeta</button>
+        </form>
+
+        <div id="message"></div>
+    </div>
+
+    <script>
+        document.getElementById('registerForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const rfid = document.getElementById('rfid').value.toUpperCase().trim();
+            const user = document.getElementById('user').value.trim();
+            const score = parseInt(document.getElementById('score').value);
+            
+            const messageDiv = document.getElementById('message');
+            messageDiv.innerHTML = '';
+            
+            try {
+                const response = await fetch('register_card.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ rfid, user, score })
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    messageDiv.className = 'message success';
+                    messageDiv.innerHTML = `✅ ¡Tarjeta registrada!<br><strong>${user}</strong> con ${score} créditos`;
+                    document.getElementById('registerForm').reset();
+                } else {
+                    messageDiv.className = 'message error';
+                    messageDiv.innerHTML = `❌ Error: ${result.error}`;
+                }
+            } catch (error) {
+                messageDiv.className = 'message error';
+                messageDiv.innerHTML = `❌ Error de conexión: ${error.message}`;
+            }
+        });
+    </script>
+</body>
+</html>
